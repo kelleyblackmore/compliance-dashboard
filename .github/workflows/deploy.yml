@@ -1,0 +1,146 @@
+name: Build & deploy compliance dashboard
+
+on:
+  schedule:
+    - cron: '0 8 * * 1'   # weekly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: rhel9-hardened-base,       kind: base, stig: 'true',  dast: 'false', base: '' }
+          - { name: rhel9-micro-hardened-base, kind: base, stig: 'false', dast: 'false', base: '' }
+          - { name: rhel9-app-full,            kind: app,  stig: 'true',  dast: 'true',  base: 'rhel9-hardened-base' }
+          - { name: rhel9-app-micro,           kind: app,  stig: 'false', dast: 'true',  base: 'rhel9-micro-hardened-base' }
+    steps:
+      - uses: actions/checkout@v4
+      # NOTE: no setup-buildx-action on purpose -- plain `docker build` uses the
+      # daemon's local image store, so the base image we build below is visible
+      # to the app's `FROM ghcr.io/...` line (self-contained, no registry needed).
+
+      - name: Clone target (+ base) and build image
+        run: |
+          set -euo pipefail
+          if [ -n "${{ matrix.base }}" ]; then
+            git clone --depth 1 "https://github.com/kelleyblackmore/${{ matrix.base }}" baseclone
+            # tag as the ghcr name the app's Containerfile FROMs, so the app uses the local build
+            docker build -f baseclone/Containerfile -t "ghcr.io/kelleyblackmore/${{ matrix.base }}:latest" baseclone
+          fi
+          git clone --depth 1 "https://github.com/kelleyblackmore/${{ matrix.name }}" target
+          docker build -f target/Containerfile -t img:scan target
+
+      - name: Trivy CVE scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: img:scan
+          format: json
+          output: trivy.json
+
+      - name: OpenSCAP STIG scan
+        if: matrix.stig == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          docker build -f target/oscap/Containerfile.scan --build-arg BASE_IMAGE=img:scan -t oscap:scan target
+          docker rm -f oscapc 2>/dev/null || true
+          docker run --name oscapc --entrypoint bash oscap:scan -c '
+            /usr/local/bin/generate-tailoring.sh /scan/oscap/not-applicable.rules /scan/results/t.xml >/dev/null 2>&1 || true
+            TAILORING_FILE=/scan/results/t.xml \
+            TAILORING_PROFILE=xccdf_mil.disa.stig_profile_stig_container \
+            REMEDIATE=false /usr/local/bin/scan.sh' || true
+          docker cp oscapc:/scan/results/summary.txt summary.txt
+          docker rm -f oscapc
+
+      - name: Start app + login (DAST)
+        if: matrix.dast == 'true'
+        continue-on-error: true
+        run: |
+          docker run -d --name app -p 8080:8080 img:scan
+          for i in $(seq 1 90); do curl -fsS http://localhost:8080/healthz >/dev/null 2>&1 && break; sleep 2; done
+          curl -fsS http://localhost:8080/healthz || { docker logs app; exit 1; }
+          TOKEN=""
+          for i in $(seq 1 10); do
+            TOKEN=$(curl -fsS -X POST http://localhost:8080/api/auth/login -H 'Content-Type: application/json' \
+              -d '{"username":"admin","password":"admin123"}' | jq -r '.token // empty')
+            [ -n "$TOKEN" ] && break; sleep 2
+          done
+          echo "::add-mask::$TOKEN"
+          echo "API_BEARER_TOKEN=$TOKEN"  >> "$GITHUB_ENV"
+          echo "TEST_BEARER_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+
+      - name: API SRG scan
+        if: matrix.dast == 'true'
+        continue-on-error: true
+        uses: kelleyblackmore/stig-api-scanner@master
+        with: { config: target/stig/api-srg.yaml, format: json, output: api.json, fail-severity: critical }
+
+      - name: ASD STIG scan
+        if: matrix.dast == 'true'
+        continue-on-error: true
+        uses: kelleyblackmore/stig-asd-scanner@master
+        with: { config: target/stig/asd-stig.yaml, format: json, output: asd.json, fail-severity: critical }
+
+      - name: Assemble target JSON
+        if: always()
+        run: |
+          python3 scripts/assemble-target.py \
+            --name "${{ matrix.name }}" --kind "${{ matrix.kind }}" \
+            --repo "kelleyblackmore/${{ matrix.name }}" \
+            --image "ghcr.io/kelleyblackmore/${{ matrix.name }}:latest" \
+            --trivy trivy.json --oscap-summary summary.txt --api api.json --asd asd.json \
+            > "${{ matrix.name }}.json"
+          echo "----- ${{ matrix.name }}.json -----"; cat "${{ matrix.name }}.json"
+
+      - name: Upload target JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: t-${{ matrix.name }}
+          path: ${{ matrix.name }}.json
+
+  deploy:
+    name: Aggregate + deploy to Pages
+    needs: scan
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download target JSONs
+        uses: actions/download-artifact@v4
+        with:
+          path: targets
+          pattern: t-*
+          merge-multiple: true
+      - name: Aggregate into data.json
+        run: |
+          python3 scripts/aggregate.py \
+            --out site/data.json \
+            --generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            targets/*.json
+          touch site/.nojekyll
+      - uses: actions/configure-pages@v5
+        with: { enablement: true }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: deploy
+        uses: actions/deploy-pages@v4

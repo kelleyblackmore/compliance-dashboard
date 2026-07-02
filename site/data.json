@@ -1,0 +1,48 @@
+{
+  "generated": "2026-07-02T12:00:00Z",
+  "summary": { "targets": 4, "stig_avg_score": 100, "cve_total": 546, "cve_fixable": 0, "dast_open": 41 },
+  "targets": [
+    {
+      "name": "rhel9-hardened-base",
+      "kind": "base",
+      "repo": "kelleyblackmore/rhel9-hardened-base",
+      "image": "ghcr.io/kelleyblackmore/rhel9-hardened-base:latest",
+      "stig": { "profile": "DISA RHEL 9 STIG", "pass": 69, "fail": 0, "notapplicable": 414, "score": 100 },
+      "cve": { "critical": 0, "high": 4, "medium": 144, "low": 93, "total": 241, "fixable": 0 },
+      "dast": []
+    },
+    {
+      "name": "rhel9-micro-hardened-base",
+      "kind": "base",
+      "repo": "kelleyblackmore/rhel9-micro-hardened-base",
+      "image": "ghcr.io/kelleyblackmore/rhel9-micro-hardened-base:latest",
+      "stig": null,
+      "cve": { "critical": 0, "high": 2, "medium": 16, "low": 14, "total": 32, "fixable": 0 },
+      "dast": []
+    },
+    {
+      "name": "rhel9-app-full",
+      "kind": "app",
+      "repo": "kelleyblackmore/rhel9-app-full",
+      "image": "ghcr.io/kelleyblackmore/rhel9-app-full:latest",
+      "stig": { "profile": "DISA RHEL 9 STIG", "pass": 69, "fail": 0, "notapplicable": 414, "score": 100 },
+      "cve": { "critical": 0, "high": 8, "medium": 177, "low": 109, "total": 294, "fixable": 0 },
+      "dast": [
+        { "name": "API SRG", "profile": "DISA API SRG V1R0.1", "open": 20, "notafinding": 32, "review": 15 },
+        { "name": "ASD STIG", "profile": "DISA ASD STIG V6R4", "open": 12, "notafinding": 18, "review": 9 }
+      ]
+    },
+    {
+      "name": "rhel9-app-micro",
+      "kind": "app",
+      "repo": "kelleyblackmore/rhel9-app-micro",
+      "image": "ghcr.io/kelleyblackmore/rhel9-app-micro:latest",
+      "stig": null,
+      "cve": { "critical": 0, "high": 2, "medium": 16, "low": 14, "total": 32, "fixable": 0 },
+      "dast": [
+        { "name": "API SRG", "profile": "DISA API SRG V1R0.1", "open": 20, "notafinding": 32, "review": 15 },
+        { "name": "ASD STIG", "profile": "DISA ASD STIG V6R4", "open": 12, "notafinding": 18, "review": 9 }
+      ]
+    }
+  ]
+}
