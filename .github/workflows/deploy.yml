@@ -20,10 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: rhel9-hardened-base,       kind: base, stig: 'true',  dast: 'false', base: '' }
-          - { name: rhel9-micro-hardened-base, kind: base, stig: 'false', dast: 'false', base: '' }
-          - { name: rhel9-app-full,            kind: app,  stig: 'true',  dast: 'true',  base: 'rhel9-hardened-base' }
-          - { name: rhel9-app-micro,           kind: app,  stig: 'false', dast: 'true',  base: 'rhel9-micro-hardened-base' }
+          - { name: rhel9-hardened-base,       kind: base, stig: 'true',  dast: 'false', base: '',                          ignorefile: '' }
+          - { name: rhel9-micro-hardened-base, kind: base, stig: 'false', dast: 'false', base: '',                          ignorefile: '' }
+          - { name: rhel9-app-full,            kind: app,  stig: 'true',  dast: 'true',  base: 'rhel9-hardened-base',        ignorefile: 'target/.trivyignore' }
+          - { name: rhel9-app-micro,           kind: app,  stig: 'false', dast: 'true',  base: 'rhel9-micro-hardened-base',  ignorefile: '' }
     steps:
       - uses: actions/checkout@v4
       # NOTE: no setup-buildx-action on purpose -- plain `docker build` uses the
@@ -48,6 +48,7 @@ jobs:
           image-ref: img:scan
           format: json
           output: trivy.json
+          trivyignores: ${{ matrix.ignorefile }}   # honor each app's accepted-CVE list
 
       - name: OpenSCAP STIG scan
         if: matrix.stig == 'true'
